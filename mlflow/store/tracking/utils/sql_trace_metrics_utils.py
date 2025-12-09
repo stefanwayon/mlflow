@@ -12,6 +12,7 @@ from mlflow.entities.trace_metrics import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAssessments,
     SqlSpan,
     SqlTraceInfo,
     SqlTraceMetadata,
@@ -75,10 +76,18 @@ SPANS_METRICS_CONFIGS: dict[str, TraceMetricsConfig] = {
     },
 }
 
-# TODO: add spans and assessments metrics configs
+ASSESSMENTS_METRICS_CONFIGS: dict[str, TraceMetricsConfig] = {
+    "assessment": {
+        "aggregation_types": {AggregationType.COUNT},
+        "dimensions": {"assessment_name", "assessment_value"},
+        "filter_fields": None,
+    },
+}
+
 VIEW_TYPE_CONFIGS: dict[MetricViewType, dict[str, TraceMetricsConfig]] = {
     MetricViewType.TRACES: TRACES_METRICS_CONFIGS,
     MetricViewType.SPANS: SPANS_METRICS_CONFIGS,
+    MetricViewType.ASSESSMENTS: ASSESSMENTS_METRICS_CONFIGS,
 }
 
 TIME_BUCKET_LABEL = "time_bucket"
@@ -173,7 +182,7 @@ def _get_aggregation_column(view_type: MetricViewType, metric_name: str) -> Colu
 
     Args:
         metric_name: Name of the metric to query
-        view_type: Type of metrics view (e.g., TRACES, SPANS)
+        view_type: Type of metrics view (e.g., TRACES, SPANS, ASSESSMENTS)
 
     Returns:
         SQLAlchemy column to aggregate
@@ -191,6 +200,10 @@ def _get_aggregation_column(view_type: MetricViewType, metric_name: str) -> Colu
             match metric_name:
                 case "span":
                     return SqlSpan.span_id
+        case MetricViewType.ASSESSMENTS:
+            match metric_name:
+                case "assessment":
+                    return SqlAssessments.assessment_id
 
     raise MlflowException.invalid_parameter_value(
         f"Unsupported metric name: {metric_name} for view type {view_type}",
@@ -202,7 +215,7 @@ def _get_timestamp_column(view_type: MetricViewType) -> Column:
     Get the timestamp column for the given view type.
 
     Args:
-        view_type: Type of metrics view (e.g., TRACES, SPANS)
+        view_type: Type of metrics view (e.g., TRACES, SPANS, ASSESSMENTS)
 
     Returns:
         SQLAlchemy column representing timestamp in milliseconds
@@ -213,7 +226,8 @@ def _get_timestamp_column(view_type: MetricViewType) -> Column:
         case MetricViewType.SPANS:
             # Convert nanoseconds to milliseconds
             return SqlSpan.start_time_unix_nano / 1000000
-    raise MlflowException.invalid_parameter_value(f"Unsupported view type: {view_type}")
+        case MetricViewType.ASSESSMENTS:
+            return SqlAssessments.created_timestamp
 
 
 def _apply_dimension_to_query(
@@ -225,7 +239,7 @@ def _apply_dimension_to_query(
     Args:
         query: SQLAlchemy query to modify
         dimension: Dimension name to apply
-        view_type: Type of metrics view (e.g., TRACES, SPANS)
+        view_type: Type of metrics view (e.g., TRACES, SPANS, ASSESSMENTS)
 
     Returns:
         Tuple of (modified query, labeled dimension column)
@@ -249,6 +263,12 @@ def _apply_dimension_to_query(
             match dimension:
                 case "span_type":
                     return query, SqlSpan.type.label("span_type")
+        case MetricViewType.ASSESSMENTS:
+            match dimension:
+                case "assessment_name":
+                    return query, SqlAssessments.name.label("assessment_name")
+                case "assessment_value":
+                    return query, SqlAssessments.value.label("assessment_value")
     raise MlflowException.invalid_parameter_value(
         f"Unsupported dimension `{dimension}` with view type {view_type}"
     )
@@ -260,7 +280,7 @@ def _apply_view_initial_join(query: Query, view_type: MetricViewType) -> Query:
 
     Args:
         query: SQLAlchemy query (starting from SqlTraceInfo)
-        view_type: Type of metrics view (e.g., TRACES, SPANS)
+        view_type: Type of metrics view (e.g., TRACES, SPANS, ASSESSMENTS)
 
     Returns:
         Modified query with view-specific joins
@@ -268,6 +288,8 @@ def _apply_view_initial_join(query: Query, view_type: MetricViewType) -> Query:
     match view_type:
         case MetricViewType.SPANS:
             query = query.join(SqlSpan, SqlSpan.trace_id == SqlTraceInfo.request_id)
+        case MetricViewType.ASSESSMENTS:
+            query = query.join(SqlAssessments, SqlAssessments.trace_id == SqlTraceInfo.request_id)
     return query
 
 
