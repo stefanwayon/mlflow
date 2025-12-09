@@ -2647,7 +2647,7 @@ class SqlAlchemyStore(SqlAlchemyGatewayStoreMixin, AbstractStore):
                     ]
 
                     sql_trace_info.metrics = trace_metrics
-                except json.JSONDecodeError as e:
+                except Exception as e:
                     # If token usage metadata is malformed, skip it
                     _logger.debug(f"Failed to parse token usage metadata: {e}", exc_info=True)
 
